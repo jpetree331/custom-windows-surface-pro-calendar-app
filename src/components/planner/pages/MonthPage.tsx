@@ -6,6 +6,7 @@ import { holidaysForYear } from "@/lib/calendar/holidays";
 import { moonPhasesForYear } from "@/lib/calendar/moon";
 import PageFrame from "./PageFrame";
 import EventChips from "../EventChips";
+import HolidayLabel from "../HolidayLabel";
 import { usePlannerUI } from "../ui-context";
 
 /** Month page: Mon-start grid with blue date numbers. */
@@ -96,12 +97,7 @@ export default function MonthPage({ page }: { page: Page }) {
                     />
                   </div>
                   {holidays.get(isoOf(day)) && (
-                    <span
-                      className="mt-auto font-semibold leading-tight"
-                      style={{ fontSize: "1.15cqw", color: "#2b6fb3" }}
-                    >
-                      {holidays.get(isoOf(day))!.join(" · ")}
-                    </span>
+                    <HolidayLabel dayISO={isoOf(day)} names={holidays.get(isoOf(day))!} compact />
                   )}
                 </div>
               )}

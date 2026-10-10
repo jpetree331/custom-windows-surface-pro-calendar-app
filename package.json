@@ -9,6 +9,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:browser": "playwright test",
     "gen:icons": "node scripts/gen-icons.mjs",
     "test:rls": "node supabase/tests/rls-check.mjs"
   },
@@ -25,6 +26,7 @@
     "react-virtuoso": "^4.18.10"
   },
   "devDependencies": {
+    "@playwright/test": "^1.64.0",
     "@tailwindcss/postcss": "^4.3.2",
     "@types/node": "^24",
     "@types/react": "^19",

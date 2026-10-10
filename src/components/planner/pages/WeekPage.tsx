@@ -6,6 +6,7 @@ import { holidaysForYear } from "@/lib/calendar/holidays";
 import { moonPhasesForYear } from "@/lib/calendar/moon";
 import PageFrame, { LabelPill } from "./PageFrame";
 import EventChips from "../EventChips";
+import HolidayLabel from "../HolidayLabel";
 import WeekReminders from "../WeekReminders";
 import { usePlannerUI } from "../ui-context";
 
@@ -86,12 +87,7 @@ export default function WeekPage({ page }: { page: Page }) {
                     </span>
                   )}
                   {m.holidays && (
-                    <div
-                      className="absolute bottom-[0.3cqw] left-[0.5cqw] font-semibold"
-                      style={{ fontSize: "1.5cqw", color: "#2b6fb3" }}
-                    >
-                      {m.holidays.join(" · ")}
-                    </div>
+                    <HolidayLabel dayISO={toISO(d)} names={m.holidays} />
                   )}
                 </div>
               </div>

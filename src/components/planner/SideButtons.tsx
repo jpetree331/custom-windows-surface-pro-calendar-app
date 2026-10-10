@@ -37,8 +37,8 @@ export default function SideButtons({
   };
   return (
     <div
-      className="pointer-events-none absolute right-1 top-12 z-20 flex flex-col gap-1.5 print:hidden"
-      style={{ touchAction: "manipulation" }}
+      className="pointer-events-auto absolute right-1 top-12 z-20 flex max-h-[calc(100%-3.5rem)] flex-col gap-1.5 overflow-y-auto overscroll-contain print:hidden [&>button]:shrink-0"
+      style={{ touchAction: "pan-y", scrollbarWidth: "thin" }}
       onContextMenu={(e) => {
         e.preventDefault();
         onOpenSettings();

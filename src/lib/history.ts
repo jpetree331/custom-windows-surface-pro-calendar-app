@@ -19,6 +19,7 @@ export type HistoryEntry =
 const MAX = 200;
 interface ScopedEntry {
   entry: HistoryEntry;
+  coalesceKey?: string;
   /** Planner the mutation happened on — undo/redo only touch the active year. */
   plannerId: string;
 }
@@ -55,8 +56,17 @@ export function canUndo() { return lastActiveIndex(undoStack) >= 0; }
 export function canRedo() { return lastActiveIndex(redoStack) >= 0; }
 
 /** Record an already-applied mutation (attributed to the active planner). */
-export function push(entry: HistoryEntry) {
-  undoStack.push({ entry, plannerId: activePlannerId });
+export function push(entry: HistoryEntry, coalesceKey?: string) {
+  const previous = undoStack.at(-1);
+  if (coalesceKey && previous?.coalesceKey === coalesceKey && previous.plannerId === activePlannerId &&
+    previous.entry.kind === "updateBlock" && entry.kind === "updateBlock" &&
+    previous.entry.after.id === entry.after.id) {
+    previous.entry = { ...entry, before: previous.entry.before };
+    redoStack = [];
+    notify();
+    return;
+  }
+  undoStack.push({ entry, plannerId: activePlannerId, coalesceKey });
   if (undoStack.length > MAX) undoStack.shift();
   redoStack = [];
   notify();

@@ -8,6 +8,7 @@ import { usePlannerUI } from "./ui-context";
 import { formatTime } from "@/lib/settings";
 import { moveEventChip, resetEventChipPosition, setEventDone } from "@/lib/events/actions";
 import { clampChipOffset, sortDayEvents } from "@/lib/events/layout";
+import { eventColor, eventTextColor } from "@/lib/events/colors";
 
 /**
  * Colored event/birthday chips for one day cell (week + month templates).
@@ -77,8 +78,7 @@ export default function EventChips({
   if (!events || events.length === 0) return null;
 
   const colorOf = (e: PlannerEvent) =>
-    categories.find((c) => c.id === e.categoryId)?.color ??
-    (e.kind === "birthday" ? "#f2599a" : e.kind === "notice" ? "#64748b" : "#3fa9f5");
+    eventColor(e, categories.find((c) => c.id === e.categoryId)?.color);
 
   const flow = sortDayEvents(events.filter((e) => e.offsetX == null));
   const pinned = events.filter((e) => e.offsetX != null);
@@ -114,6 +114,7 @@ export default function EventChips({
         }`}
         style={{
           background: colorOf(e),
+          color: eventTextColor(e),
           ...(pinnedChip ? { left: `${e.offsetX}%`, top: `${e.offsetY}%` } : null),
           ...(draggable ? { touchAction: "none" } : null),
         }}

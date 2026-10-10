@@ -23,6 +23,9 @@ import { PT_TO_UNITS, HIGHLIGHTER_OPACITY } from "@/lib/ink/tools";
 import { formatTime } from "@/lib/settings";
 import { sortDayEvents } from "@/lib/events/layout";
 import { backgroundStrengthOf } from "@/lib/background";
+import { remainingHolidayLabels } from "@/lib/calendar/holiday-labels";
+import { eventColor, eventTextColor } from "@/lib/events/colors";
+import type { TextRun } from "@/lib/blocks/rich-text";
 
 /** US Letter — aspect 0.773 vs the logical page's 0.769: near-perfect fit. */
 const PT_W = 612;
@@ -270,7 +273,7 @@ function drawDayMarks(
   includeNotices = true
 ) {
   const year = Number(iso.slice(0, 4));
-  const holidays = holidaysForYear(year).get(iso);
+  const holidays = remainingHolidayLabels(holidaysForYear(year).get(iso) ?? [], ctx.eventsByDate.get(iso) ?? []);
   const moon = moonPhasesForYear(year).get(iso);
   let cursorRight = box.x + box.w - 6;
   if (moon) {
@@ -278,7 +281,7 @@ function drawDayMarks(
     drawMoon(page, px(cursorRight - r), py(box.y + 8), r * S * 1.4, moon.quarter);
     cursorRight -= r * 2 + 8;
   }
-  if (holidays) {
+  if (holidays.length) {
     const size = compact ? 5 : 6.5;
     const text = safe(holidays.join(" - "));
     const w = ctx.bold.widthOfTextAtSize(text, size);
@@ -304,9 +307,7 @@ function drawDayMarks(
     const size = compact ? 6 : 8;
     const rowH = size + 3;
     const yTop = compact ? box.y + 12 + i * rowH : box.y + box.h - (max - i) * rowH - 4;
-    const color =
-      ctx.categoryColor.get(e.categoryId ?? "") ??
-      (e.kind === "birthday" ? "#f2599a" : e.kind === "notice" ? "#94a3b8" : "#3fa9f5");
+    const color = eventColor(e, ctx.categoryColor.get(e.categoryId ?? ""));
     // Helvetica can't draw the 🎂/🔔 emoji — ASCII prefixes stand in.
     const prefix = e.kind === "birthday" ? "* " : e.kind === "notice" ? "! " : "";
     const label = safe(
@@ -326,7 +327,7 @@ function drawDayMarks(
       y: py(yTop + rowH - 1) + 2,
       size,
       font: ctx.font,
-      color: rgb(1, 1, 1),
+      color: hex(eventTextColor(e)),
       maxWidth: w,
     });
     if (e.done) {
@@ -660,6 +661,72 @@ function strokeToSvgPath(stroke: Stroke): string {
   );
 }
 
+/** Lay out formatted runs with the same list markers and box padding as the editor. */
+function drawRichBlock(ctx: Ctx, page: PDFPage, b: Block) {
+  const baseSize = (b.fontSize ?? 8) * 1.125;
+  const defaultRun: TextRun = { text: "", bold: !!b.bold, italic: !!b.italic,
+    underline: !!b.underline, color: b.color ?? "#0f172a", size: 1 };
+  const fontFor = (r: TextRun) => r.bold ? r.italic ? ctx.boldItalic : ctx.bold : r.italic ? ctx.italic : ctx.font;
+  type Piece = { text: string; run: TextRun; size: number; width: number };
+  let top = b.y + 3;
+  let number = 0;
+  let first = true;
+  for (const paragraph of b.richText ?? []) {
+    number = paragraph.list === "number" ? number + 1 : 0;
+    const marker = paragraph.list === "bullet" ? "- " : paragraph.list === "number" ? `${number}. ` : "";
+    const checkbox = first && b.type === "task" ? b.checked ? "[x] " : "[ ] " : "";
+    first = false;
+    const runs = [{ ...defaultRun, text: checkbox + marker }, ...paragraph.runs];
+    const indent = paragraph.list ? baseSize * 1.5 : 0;
+    let continuation = false;
+    let line: Piece[] = [];
+    let used = 0;
+    const limit = () => Math.max(1, (b.w - 12) * S - (continuation ? indent : 0));
+    const flush = () => {
+      const height = Math.max(baseSize, ...line.map((p) => p.size));
+      if (top + height / S > b.y + b.h) return false;
+      const slack = Math.max(0, limit() - used);
+      let x = px(b.x + 6) + (continuation ? indent : 0) +
+        (b.align === "center" ? slack / 2 : b.align === "right" ? slack : 0);
+      const y = py(top) - height;
+      for (const p of line) {
+        page.drawText(p.text, { x, y, size: p.size, font: fontFor(p.run), color: hex(p.run.color) });
+        if (p.run.underline || (b.type === "task" && b.checked)) {
+          const lineY = b.type === "task" && b.checked ? y + p.size * 0.35 : y - 1.5;
+          page.drawLine({ start: { x, y: lineY }, end: { x: x + p.width, y: lineY }, thickness: 0.7, color: hex(p.run.color) });
+        }
+        x += p.width;
+      }
+      top += height * 1.375 / S;
+      line = [];
+      used = 0;
+      continuation = !!paragraph.list;
+      return true;
+    };
+    for (const run of runs) {
+      const size = baseSize * Math.max(0.25, Math.min(6, run.size || 1));
+      const font = fontFor(run);
+      for (const token of safe(run.text).split(/(\n|[^\S\n]+)/).filter(Boolean)) {
+        if (token === "\n") { if (!flush()) return; continue; }
+        const width = font.widthOfTextAtSize(token, size);
+        if (used + width > limit() && line.length) { if (!flush()) return; }
+        if (width <= limit()) {
+          line.push({ text: token, run, size, width });
+          used += width;
+        } else {
+          for (const ch of token) {
+            const w = font.widthOfTextAtSize(ch, size);
+            if (used + w > limit() && line.length) { if (!flush()) return; }
+            line.push({ text: ch, run, size, width: w });
+            used += w;
+          }
+        }
+      }
+    }
+    if (!flush()) return;
+  }
+}
+
 async function drawBlocksAndInk(ctx: Ctx, page: PDFPage, p: Page) {
   for (const b of ctx.blocksByPage.get(p.id) ?? []) {
     if (b.type === "image" && b.imageBlob) {
@@ -670,6 +737,10 @@ async function drawBlocksAndInk(ctx: Ctx, page: PDFPage, p: Page) {
       } catch {
         // unsupported format — skip rather than fail the export
       }
+      continue;
+    }
+    if (b.richText) {
+      drawRichBlock(ctx, page, b);
       continue;
     }
     // Match the app's text styling: size, bold/italic variant, underline.

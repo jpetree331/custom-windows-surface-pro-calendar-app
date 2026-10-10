@@ -37,6 +37,52 @@ export async function updateBlock(before: Block, after: Block) {
   history.push({ kind: "updateBlock", before, after });
 }
 
+/** Save typing immediately, merging into the live row so a resize isn't lost.
+ * update (not put) also cannot resurrect a box deleted during a pending save. */
+const DRAFT_PREFIX = "jotter.textDraft.";
+
+export function updateBlockText(id: string, text: Pick<Block, "content" | "richText">, editSession?: string): Promise<void> {
+  const updatedAt = Date.now();
+  const journal = JSON.stringify({ id, ...text, updatedAt });
+  // IndexedDB commits are asynchronous. A tiny synchronous recovery journal
+  // protects the last keystrokes even if the browser closes mid-transaction.
+  try { localStorage.setItem(DRAFT_PREFIX + id, journal); } catch { /* storage may be unavailable */ }
+  return db.transaction("rw", db.blocks, db.syncQueue, async () => {
+    const before = await db.blocks.get(id);
+    if (!before || (before.content === text.content &&
+      JSON.stringify(before.richText) === JSON.stringify(text.richText))) return;
+    const after = { ...before, ...text, updatedAt };
+    await db.blocks.update(id, after);
+    await queueSync("blocks", id, "put");
+    history.push({ kind: "updateBlock", before, after }, editSession);
+  }).then(() => {
+    try {
+      if (localStorage.getItem(DRAFT_PREFIX + id) === journal) localStorage.removeItem(DRAFT_PREFIX + id);
+    } catch { /* IndexedDB save succeeded */ }
+  });
+}
+
+/** Recover only newer text into an existing box; never recreate a deleted row. */
+export async function recoverTextDrafts() {
+  if (typeof localStorage === "undefined") return;
+  const keys = Object.keys(localStorage).filter((key) => key.startsWith(DRAFT_PREFIX));
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const draft = JSON.parse(raw) as Pick<Block, "id" | "content" | "richText" | "updatedAt">;
+      if (typeof draft.content !== "string" || !Number.isFinite(draft.updatedAt)) continue;
+      await db.transaction("rw", db.blocks, db.syncQueue, async () => {
+        const block = await db.blocks.get(draft.id);
+        if (!block || block.updatedAt > draft.updatedAt) return;
+        await db.blocks.update(block.id, { content: draft.content, richText: draft.richText, updatedAt: draft.updatedAt });
+        await queueSync("blocks", block.id, "put");
+      });
+      if (localStorage.getItem(key) === raw) localStorage.removeItem(key);
+    } catch (err) { console.error("Could not recover text draft", err); }
+  }
+}
+
 export function makeTextBlock(
   pageId: string,
   x: number,
@@ -279,7 +325,9 @@ export async function recolorSelectionContents(sel: AreaSelectionRef, color: str
   const inkBefore = strokes.filter((s) => s.tool !== "eraser");
   const strokesAfter = inkBefore.map((s) => ({ ...s, color }));
   const textBefore = blocks.filter((b) => b.type !== "image");
-  const blocksAfter = textBefore.map((b) => ({ ...b, color, categoryId: undefined, updatedAt: now }));
+  const blocksAfter = textBefore.map((b) => ({ ...b, color, categoryId: undefined, updatedAt: now,
+    richText: b.richText?.map((p) => ({ ...p, runs: p.runs.map((r) => ({ ...r, color })) })),
+  }));
   if (strokesAfter.length === 0 && blocksAfter.length === 0) return;
   await db.transaction("rw", db.strokes, db.blocks, async () => {
     await db.strokes.bulkPut(strokesAfter);

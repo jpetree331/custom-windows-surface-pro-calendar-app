@@ -2,7 +2,7 @@ import { db } from "@/lib/db/db";
 import type { PlannerEvent } from "@/lib/db/types";
 import { queueSync } from "@/lib/sync";
 import { addDays, fromISO, mondayOf as mondayOfDate, toISO } from "@/lib/planner/dates";
-import { listCalendars, listInstances, type FetchLike, type GEvent } from "./api";
+import { getColors, listCalendars, listInstances, type FetchLike, type GEvent, type GCalendar, type GColors } from "./api";
 import { listAllTasks } from "./tasks";
 
 /** Map one Google event instance to a planner event row. */
@@ -175,6 +175,8 @@ function makeNotice(
     noticeKind,
     leadLabel,
     categoryId: parent.categoryId,
+    googleColor: parent.googleColor,
+    googleTextColor: parent.googleTextColor,
     updatedAt: Date.now(),
   };
 }
@@ -242,6 +244,10 @@ export async function upsertEvents(rows: PlannerEvent[]): Promise<{ added: numbe
         offsetX: existing?.offsetX,
         offsetY: existing?.offsetY,
         done: existing?.done,
+        // If a source request fails, keep the last known colors until the
+        // next successful sync instead of reverting to the app's defaults.
+        googleColor: row.googleColor ?? existing?.googleColor,
+        googleTextColor: row.googleColor ? row.googleTextColor : existing?.googleTextColor,
         // a category she picked herself outranks the import's default
         categoryId: existing?.categoryId ?? row.categoryId,
       });
@@ -294,8 +300,10 @@ export async function importYear(
   // primary + every calendar shown in her Google UI (original behavior).
   const chosenIds = await getGoogleCalendarIds(plannerId);
   let calendarIds = ["primary"];
+  let calendars: GCalendar[] = [];
   try {
     const all = await listCalendars(token, fetchImpl);
+    calendars = all;
     const chosen = chosenIds
       ? all.filter((c) => chosenIds.includes(c.id))
       : all.filter((c) => c.primary || c.selected);
@@ -329,11 +337,32 @@ export async function importYear(
     () => [] as GEvent[]
   );
 
+  let colors: GColors = {};
+  // RGB calendar colors come directly from calendarList, including custom
+  // colors. Fetch the palette only for per-event overrides or legacy IDs.
+  if (perCalendar.some(({ events }) => events.some((e) => e.colorId)) ||
+    calendars.some((c) => !c.backgroundColor && c.colorId)) {
+    try { colors = await getColors(token, fetchImpl); }
+    catch { warnings.push("Some Google event colors could not be refreshed. Try syncing again."); }
+  }
+  const coloredEvent = (g: GEvent, calendarId: string) => {
+    const row = mapGoogleEvent(plannerId, g, calendarId);
+    if (!row || row.kind === "birthday") return row;
+    const calendar = calendars.find((c) => c.id === calendarId);
+    const override = g.colorId ? colors.event?.[g.colorId] : undefined;
+    // Don't replace a known override with a calendar color on palette failure.
+    if (g.colorId && !override) return row;
+    const fallback = calendar?.colorId ? colors.calendar?.[calendar.colorId] : undefined;
+    row.googleColor = override?.background ?? calendar?.backgroundColor ?? fallback?.background;
+    row.googleTextColor = override?.foreground ?? calendar?.foregroundColor ?? fallback?.foreground;
+    return row;
+  };
+
   // each row remembers its source calendar (Jo r12) so unchecking a calendar
   // can remove exactly its items instead of pattern-matching titles
   const rows = [
     ...perCalendar.flatMap(({ calendarId, events }) =>
-      events.map((g) => mapGoogleEvent(plannerId, g, calendarId))
+      events.map((g) => coloredEvent(g, calendarId))
     ),
     ...birthdays.map((g) => mapGoogleEvent(plannerId, g, "birthdays")),
   ].filter((r): r is PlannerEvent => r !== null);

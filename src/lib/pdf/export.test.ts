@@ -59,6 +59,30 @@ async function seed() {
 beforeEach(seed);
 
 describe("exportPdf", () => {
+  it("exports mixed formatting and ordered/bulleted lists as real text", async () => {
+    const wk = (await db.pages.toArray()).find((p) => p.dateStart === "2026-07-06")!;
+    const run = { text: "Boldword", bold: true, italic: true, underline: true, color: "#7400b3", size: 1.2 };
+    await db.blocks.add({
+      id: "rich-pdf", pageId: wk.id, type: "text", x: 80, y: 700, w: 400, h: 280, z: 3,
+      content: "1. Boldword normal\n• Bulletword", fontSize: 12, createdAt: 1, updatedAt: 1,
+      richText: [
+        { list: "number", runs: [run, { ...run, text: " normal", bold: false, italic: false, underline: false }] },
+        { list: "bullet", runs: [{ ...run, text: "Bulletword" }] },
+      ],
+    });
+    const bytes = await exportPdf({ scope: "page", pageId: wk.id, todayISO: "2026-07-08" });
+    const doc = await PDFDocument.load(bytes);
+    const contents = doc.getPage(0).node.lookup(PDFName.of("Contents"), PDFArray);
+    const operators = Array.from({ length: contents.size() }, (_, i) => {
+      const stream = contents.lookup(i, PDFRawStream);
+      return inflateSync(stream.getContents()).toString("latin1");
+    }).join("\n").toLowerCase();
+    for (const word of ["Boldword", "normal", "Bulletword", "1.", "-"])
+      expect(operators).toContain(Buffer.from(word).toString("hex"));
+    mkdirSync(OUT_DIR, { recursive: true });
+    writeFileSync(join(OUT_DIR, "rich-text.pdf"), bytes);
+  });
+
   it("full year: 79 US-Letter pages with working internal links on every page", async () => {
     const bytes = await exportPdf({ scope: "year", todayISO: "2026-07-08" });
     mkdirSync(OUT_DIR, { recursive: true });

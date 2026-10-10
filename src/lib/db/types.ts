@@ -58,6 +58,8 @@ export interface Block {
   z: number;
   /** Text content for text/task blocks. */
   content: string;
+  /** Optional rich text; content remains readable text for titles/older backups. */
+  richText?: import("@/lib/blocks/rich-text").TextParagraph[];
   /** Text color for text/task blocks (defaults to ink black). */
   color?: string;
   /** Text styling for text/task blocks (defaults: 8pt, regular). */
@@ -125,6 +127,9 @@ export interface PlannerEvent {
   /** Google calendar this row was imported from — lets "uncheck a calendar"
    *  actually remove its items instead of guessing from titles (Jo r12). */
   calendarId?: string;
+  /** Refreshed from Google's event override or source calendar on each sync. */
+  googleColor?: string;
+  googleTextColor?: string;
   /** notice rows only: the event/birthday this was derived from. */
   sourceEventId?: string;
   /** notice rows only: the parent event's date, so a reminder can disappear

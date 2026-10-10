@@ -31,6 +31,7 @@ import {
   pastePageAfter,
   pasteSelectionAt,
   renamePage,
+  recoverTextDrafts,
 } from "@/lib/blocks/actions";
 import { getTimeFormat, setTimeFormat as persistTimeFormat, type TimeFormat } from "@/lib/settings";
 import { PLANNER_SLUG } from "@/lib/branding";
@@ -174,7 +175,7 @@ export default function PlannerShell() {
 
   useEffect(() => {
     const saved = Number(localStorage.getItem("jotter.activeYear"));
-    void loadYear(saved >= 2020 && saved <= 2100 ? saved : PLANNER_YEAR);
+    void recoverTextDrafts().then(() => loadYear(saved >= 2020 && saved <= 2100 ? saved : PLANNER_YEAR));
   }, [loadYear]);
 
   // Custom page background (Jo r15): ONE object URL for all 79 pages, made

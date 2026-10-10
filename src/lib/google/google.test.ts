@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db/db";
 import { listInstances, insertEvent, type GEvent } from "./api";
 import { importYear, mapGoogleEvent } from "./import";
+import { eventColor, eventTextColor } from "@/lib/events/colors";
 
 const PLANNER_ID = "p1";
 
@@ -73,6 +74,44 @@ describe("mapGoogleEvent", () => {
 });
 
 describe("importYear", () => {
+  it("refreshes calendar colors and event overrides while preserving positions, done flags and birthdays", async () => {
+    await db.categories.bulkAdd([
+      { id: "appointments", plannerId: PLANNER_ID, name: "Appointments", color: "#3DC9FD", order: 0 },
+      { id: "birthdays", plannerId: PLANNER_ID, name: "Birthdays", color: "#FF9B24", order: 1 },
+    ]);
+    const routes = (backgroundColor: string, override = true): [string, unknown][] => [
+      ["/users/me/calendarList", { items: [{ id: "stephie-jo", selected: true, backgroundColor, foregroundColor: "#000000" }] }],
+      ["/colors", { event: { "5": { background: "#fbd75b", foreground: "#1d1d1d" } } }],
+      ["eventTypes=birthday", { items: [BIRTHDAY] }],
+      ["/calendars/stephie-jo/events", { items: [SINGLE, { ...SINGLE, id: "override", colorId: override ? "5" : undefined }] }],
+      ["/users/@me/lists", { items: [] }],
+    ];
+    await importYear(PLANNER_ID, 2026, "tok", routeFetch(routes("#0000ff")));
+    const original = (await db.events.where("googleId").equals(SINGLE.id).first())!;
+    await db.events.update(original.id, { offsetX: 30, offsetY: 40, done: true });
+    await importYear(PLANNER_ID, 2026, "tok", routeFetch(routes("#ffff00")));
+    const updated = (await db.events.get(original.id))!;
+    expect(updated).toMatchObject({ googleColor: "#ffff00", offsetX: 30, offsetY: 40, done: true, categoryId: "appointments" });
+    expect(eventColor(updated, "#3DC9FD")).toBe("#ffff00");
+    expect(eventTextColor(updated)).toBe("#000000");
+    expect((await db.events.where("googleId").equals("override").first())?.googleColor).toBe("#fbd75b");
+    const birthday = (await db.events.where("googleId").equals(BIRTHDAY.id).first())!;
+    expect(birthday.googleColor).toBeUndefined();
+    expect(eventColor(birthday, "#FF9B24")).toBe("#FF9B24");
+    // Removing a per-event override returns to the newly selected calendar color.
+    await importYear(PLANNER_ID, 2026, "tok", routeFetch(routes("#ffff00", false)));
+    expect((await db.events.where("googleId").equals("override").first())?.googleColor).toBe("#ffff00");
+    expect(await db.events.count()).toBe(3);
+  });
+
+  it("preserves known event colors if Google's palette request fails", async () => {
+    const existing = mapGoogleEvent(PLANNER_ID, SINGLE, "primary")!;
+    await db.events.put({ ...existing, googleColor: "#123456", googleTextColor: "#ffffff" });
+    const result = await importYear(PLANNER_ID, 2026, "tok", routeFetch(basicRoutes([{ ...SINGLE, colorId: "5" }], [])));
+    expect(result.warnings.join(" ")).toContain("colors");
+    expect((await db.events.get(existing.id))?.googleColor).toBe("#123456");
+  });
+
   it("imports events + birthdays; repeating event lands on every instance day", async () => {
     const f = routeFetch(basicRoutes([SINGLE, ...WEEKLY_INSTANCES], [BIRTHDAY]));
     const r = await importYear(PLANNER_ID, 2026, "tok", f);

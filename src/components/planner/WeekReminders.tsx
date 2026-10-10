@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db/db";
 import { addDays, fromISO, toISO } from "@/lib/planner/dates";
 import { usePlannerUI } from "./ui-context";
+import { eventTextColor } from "@/lib/events/colors";
 
 /** A reminder outlives its usefulness the moment its event has happened
  *  (Jo r12). Checked at render so it disappears on the day even if the next
@@ -44,7 +45,8 @@ export default function WeekReminders({ weekStartISO }: { weekStartISO: string }
                 ? "bg-pink-100/90 text-pink-800"
                 : "bg-slate-200/90 text-slate-700"
             }`}
-            style={{ fontSize: "1.7cqw" }} // up with the day chips (Jo r14)
+            style={{ fontSize: "1.7cqw", background: n.googleColor,
+              color: n.googleColor ? eventTextColor(n) : undefined }}
           >
             {n.leadLabel ?? n.title}
           </span>

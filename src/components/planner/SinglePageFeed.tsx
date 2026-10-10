@@ -65,6 +65,13 @@ export default function SinglePageFeed({
     (e: React.WheelEvent) => {
       const el = hostRef.current;
       if (!el) return;
+      // A wheel can target the page while the caret remains in a text box.
+      // Check open editors, not just the wheel target; reset partial gestures.
+      if (e.ctrlKey || document.querySelector('[data-block-editing="true"]') ||
+        (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) {
+        wheelAccum.current = 0;
+        return;
+      }
       const atTop = el.scrollTop <= 1;
       const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
       const dir = e.deltaY > 0 ? 1 : -1;

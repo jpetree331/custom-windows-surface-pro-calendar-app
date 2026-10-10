@@ -16,6 +16,15 @@ body {
   overscroll-behavior: none;
 }
 
+/* Tailwind resets list markers. Keep them inside the text box's padding. */
+.planner-rich-text ul, .planner-rich-text ol {
+  padding-left: 1.5em;
+  margin: 0;
+}
+.planner-rich-text ul { list-style-type: disc; }
+.planner-rich-text ol { list-style-type: decimal; }
+.planner-rich-text li { padding-left: 0.15em; }
+
 body {
   background: linear-gradient(
     90deg,

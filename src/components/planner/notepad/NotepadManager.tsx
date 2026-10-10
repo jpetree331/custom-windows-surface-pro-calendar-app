@@ -113,8 +113,13 @@ export default function NotepadManager({
           />
           <div
             data-notepad-menu
-            className="fixed z-[4000] max-h-[60vh] w-64 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl"
-            style={{ top: Math.min(menuAnchor.top, window.innerHeight - 300), right: menuAnchor.right }}
+            className="fixed z-[4000] w-64 overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-white py-1 shadow-xl"
+            style={{
+              top: `clamp(8px, ${menuAnchor.top}px, max(8px, 40dvh - 8px))`,
+              maxHeight: "min(60dvh, calc(100dvh - 16px))",
+              right: menuAnchor.right,
+              touchAction: "pan-y",
+            }}
             // the menu itself keeps hover-open alive; leaving it closes
             onPointerLeave={(e) => {
               if (e.pointerType !== "touch") onMenuClose();

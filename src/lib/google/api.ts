@@ -15,6 +15,7 @@ export interface GEvent {
   recurringEventId?: string;
   recurrence?: string[];
   eventType?: string;
+  colorId?: string;
   attendees?: { email: string }[];
   reminders?: { useDefault?: boolean; overrides?: { method: string; minutes: number }[] };
   description?: string;
@@ -86,6 +87,19 @@ export interface GCalendar {
   primary?: boolean;
   /** true when the calendar is checked (shown) in Google Calendar's UI. */
   selected?: boolean;
+  colorId?: string;
+  backgroundColor?: string;
+  foregroundColor?: string;
+}
+
+export interface GColors {
+  calendar?: Record<string, { background: string; foreground: string }>;
+  event?: Record<string, { background: string; foreground: string }>;
+}
+
+/** Event color IDs refer to a separate palette from calendar color IDs. */
+export async function getColors(token: string, fetchImpl: FetchLike = fetch): Promise<GColors> {
+  return await gFetch(token, "/colors", {}, fetchImpl) as GColors;
 }
 
 /** All calendars on the account (needs calendar.readonly scope). */

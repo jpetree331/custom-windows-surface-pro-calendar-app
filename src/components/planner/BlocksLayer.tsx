@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db/db";
 import type { Block } from "@/lib/db/types";
 import { PAGE_W, PAGE_H } from "@/lib/planner/constants";
 import { TEXT_SIZE_PT } from "@/lib/ink/tools";
-import { addBlock, deleteBlock, makeTextBlock, updateBlock, copyBlockToClipboard, carryTaskForward } from "@/lib/blocks/actions";
+import { addBlock, deleteBlock, makeTextBlock, updateBlock, updateBlockText, copyBlockToClipboard, carryTaskForward } from "@/lib/blocks/actions";
+import { readRichText, richTextHtml, richTextPlain } from "@/lib/blocks/rich-text";
 import { isCornerHandle, RESIZE_HANDLES, resizeRect, resizeRectAspectLocked } from "./resize-handles";
 import { shapeAtPoint, shapeRect } from "@/lib/ink/select";
 import { usePlannerUI } from "./ui-context";
@@ -54,6 +55,41 @@ function BlockView({
       (block.type !== "image" && block.content === "" && Date.now() - block.createdAt < 3000)
   );
   const textRef = useRef<HTMLDivElement>(null);
+  const editSession = useRef("");
+  const initialized = useRef(false);
+  const legacyLifted = useRef(false);
+  const savedRange = useRef<Range | null>(null);
+  // React must not reconcile children inside a live contentEditable: doing
+  // so after an autosave destroys its caret/selection and native undo stack.
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el || (editing && initialized.current)) return;
+    if (block.richText) el.innerHTML = richTextHtml(block.richText);
+    else el.textContent = block.content;
+    initialized.current = true;
+  }, [block.content, block.richText]);
+  useLayoutEffect(() => {
+    // Move legacy whole-box styling into spans when editing begins. A CSS
+    // underline on the editor itself cannot be removed from just one word.
+    if (!editing) { legacyLifted.current = false; return; }
+    if (block.richText || !textRef.current || legacyLifted.current) return;
+    textRef.current.innerHTML = richTextHtml(block.content.split("\n").map((text) => ({
+      runs: [{ text, bold: !!block.bold, italic: !!block.italic,
+        underline: !!block.underline, color: block.color ?? "#0f172a", size: 1 }],
+    })));
+    legacyLifted.current = true;
+  }, [editing]);
+  useEffect(() => {
+    const remember = () => {
+      const selection = window.getSelection();
+      if (selection?.rangeCount && textRef.current?.contains(selection.anchorNode) &&
+        textRef.current.contains(selection.focusNode)) {
+        savedRange.current = selection.getRangeAt(0).cloneRange();
+      }
+    };
+    document.addEventListener("selectionchange", remember);
+    return () => document.removeEventListener("selectionchange", remember);
+  }, []);
   // Jo r14: a box she resized by hand while typing keeps that size — the
   // shrink-to-fit on Done must not undo it, and the "comfortable" editing
   // minimum no longer applies. Reset each time an edit session starts.
@@ -63,16 +99,84 @@ function BlockView({
   const [dragging, setDragging] = useState<"move" | "resize" | null>(null);
   useEffect(() => {
     if (editing) {
+      editSession.current = crypto.randomUUID();
       setManualSize(false);
       setTimeout(() => textRef.current?.focus(), 0);
     }
   }, [editing]);
 
-  const setTextColor = (color: string) =>
-    void updateBlock(block, { ...block, color, categoryId: undefined, updatedAt: Date.now() });
-  const patchStyle = (patch: Partial<Block>) =>
-    void updateBlock(block, { ...block, ...patch, updatedAt: Date.now() });
+  const snapshot = () => {
+    const richText = readRichText(textRef.current!);
+    return { content: richTextPlain(richText), richText };
+  };
+  const persistText = () => {
+    if (textRef.current) void updateBlockText(block.id, snapshot(), editSession.current);
+  };
+  const command = (name: string, value?: string) => {
+    const el = textRef.current;
+    if (!el) return;
+    const selection = window.getSelection();
+    el.contentEditable = "true";
+    el.focus();
+    if (!editing) {
+      if (!block.richText) {
+        el.innerHTML = richTextHtml(block.content.split("\n").map((text) => ({
+          runs: [{ text, bold: !!block.bold, italic: !!block.italic,
+            underline: !!block.underline, color: block.color ?? "#0f172a", size: 1 }],
+        })));
+        legacyLifted.current = true;
+      }
+      const all = document.createRange();
+      all.selectNodeContents(el);
+      selection?.removeAllRanges();
+      selection?.addRange(all);
+      setEditing(true);
+    } else if (savedRange.current && el.contains(savedRange.current.commonAncestorContainer)) {
+      selection?.removeAllRanges();
+      selection?.addRange(savedRange.current);
+    }
+    // Native editing commands preserve the browser's text undo history.
+    document.execCommand(name, false, value);
+    if (selection?.rangeCount) savedRange.current = selection.getRangeAt(0).cloneRange();
+    persistText();
+  };
+  const setTextColor = (color: string) => {
+    if (editing) command("foreColor", color);
+    else patchStyle({ color, categoryId: undefined });
+  };
+  const patchStyle = (patch: Partial<Block>) => {
+    const source = editing ? { ...block, ...snapshot() } : block;
+    const richText = source.richText?.map((p) => ({ ...p, runs: p.runs.map((r) => ({
+      ...r,
+      ...(patch.bold !== undefined ? { bold: patch.bold } : {}),
+      ...(patch.italic !== undefined ? { italic: patch.italic } : {}),
+      ...(patch.underline !== undefined ? { underline: patch.underline } : {}),
+      ...(patch.color !== undefined ? { color: patch.color } : {}),
+    })) }));
+    void updateBlock(block, { ...source, ...patch, richText, updatedAt: Date.now() });
+  };
   const fontSize = block.fontSize ?? TEXT_SIZE_PT;
+  const changeSize = (delta: number) => {
+    // With no selected words retain the familiar whole-box size control.
+    // Native fontSize at an empty caret otherwise leaves a pending size=7
+    // that cannot be normalized until the next character is inserted.
+    if (!editing || !savedRange.current || savedRange.current.collapsed) {
+      patchStyle({ fontSize: Math.max(5, Math.min(28, fontSize + delta)) });
+      return;
+    }
+    const el = textRef.current!;
+    const anchor = savedRange.current?.startContainer;
+    const parent = anchor instanceof HTMLElement ? anchor : anchor?.parentElement;
+    const relative = parent ? parseFloat(getComputedStyle(parent).fontSize) / parseFloat(getComputedStyle(el).fontSize) : 1;
+    const size = Math.max(5, Math.min(28, fontSize * relative + delta)) / fontSize;
+    document.execCommand("styleWithCSS", false, "false");
+    command("fontSize", "7");
+    el.querySelectorAll('font[size="7"]').forEach((font) => {
+      (font as HTMLElement).style.fontSize = cq(fontSize * size * 1.9);
+      font.removeAttribute("size");
+    });
+    persistText();
+  };
   // displayed size while editing: a comfortable minimum, unless she set it
   const editW = manualSize ? block.w : Math.max(block.w, 280);
   const editH = manualSize ? block.h : Math.max(block.h, 110);
@@ -151,8 +255,9 @@ function BlockView({
       return;
     }
     ui.setSelectedBlockId(block.id);
-    const orig = editing && !manualSize ? { ...block, w: editW, h: editH } : block;
-    dragState.current = { startX: e.clientX, startY: e.clientY, orig, before: block, mode, edges };
+    const before = editing ? { ...block, ...snapshot() } : block;
+    const orig = editing && !manualSize ? { ...before, w: editW, h: editH } : before;
+    dragState.current = { startX: e.clientX, startY: e.clientY, orig, before, mode, edges };
     setDragging(mode);
     const el = e.currentTarget as HTMLElement;
     try {
@@ -184,7 +289,9 @@ function BlockView({
 
   const saveText = () => {
     const el = textRef.current;
-    const text = el?.innerText ?? "";
+    if (!el) return;
+    const draft = snapshot();
+    const text = draft.content;
     // Abandoned empty box → remove it instead of leaving invisible litter.
     if (!text.trim() && !block.content.trim() && block.type === "text") {
       setEditing(false);
@@ -216,8 +323,8 @@ function BlockView({
     const dimsChanged =
       fitted.w !== undefined &&
       (Math.abs(fitted.w - block.w) > 0.5 || Math.abs((fitted.h ?? block.h) - block.h) > 0.5);
-    if (text !== block.content || dimsChanged) {
-      void updateBlock(block, { ...block, content: text, ...fitted, updatedAt: Date.now() });
+    if (text !== block.content || JSON.stringify(draft.richText) !== JSON.stringify(block.richText) || dimsChanged) {
+      void updateBlock(block, { ...block, ...draft, ...fitted, updatedAt: Date.now() });
     }
   };
 
@@ -225,6 +332,7 @@ function BlockView({
   return (
     <div
       data-block-id={block.id}
+      data-block-editing={editing || undefined}
       data-dragging={dragging ?? undefined}
       className="absolute"
       style={{
@@ -235,11 +343,13 @@ function BlockView({
         height: cq(editing ? editH : block.h),
         // A SELECTED block rises above the ink canvas and stays interactive
         // with ANY tool — tap-to-select (InkCanvas) then drag to move.
-        zIndex: selected ? 45 : block.z,
+        // Stored z values can reach 99999. Keep every ordinary block below
+        // the selected/editing box, including its overflowing toolbar.
+        zIndex: selected ? 200001 : editing ? 200000 : Math.min(99999, block.z),
         // The text tool must HIT existing boxes (select/resize/edit them);
         // only taps on empty page area create a new one (Jo r13).
         pointerEvents:
-          ui.tool === "select" || ui.tool === "text" || selected ? "auto" : "none",
+          ui.tool === "select" || ui.tool === "text" || selected || editing ? "auto" : "none",
         outline: selected && !moving ? "2px solid #3b82f6" : "1px dashed rgba(59,130,246,0)",
         transform: undefined,
         // NONE, like every other drag surface: Windows treats a pen drag as
@@ -280,22 +390,33 @@ function BlockView({
             ref={textRef}
             contentEditable={editing}
             suppressContentEditableWarning
-            onBlur={saveText}
+            onBlur={(e) => {
+              if (!(e.relatedTarget instanceof Node) || !e.currentTarget.closest("[data-block-id]")?.contains(e.relatedTarget)) saveText();
+            }}
+            onInput={persistText}
+            onPaste={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+              persistText();
+            }}
+            onDrop={(e) => e.preventDefault()}
+            onFocus={() => ui.setSelectedBlockId(block.id)}
             onPointerDown={(e) => editing && e.stopPropagation()}
-            className={`h-full w-full whitespace-pre-wrap break-words leading-snug ${
+            className={`planner-rich-text h-full w-full whitespace-pre-wrap break-words leading-snug ${
               editing && !moving ? "cursor-text bg-white/70 ring-1 ring-blue-300" : ""
             } ${block.type === "task" && block.checked ? "line-through opacity-60" : ""}`}
             style={{
               fontSize: cq(fontSize * 1.9),
+              padding: `${cq(3)} ${cq(6)}`,
+              overflowY: editing ? "auto" : undefined,
               textAlign: block.align ?? "left",
               color: block.color ?? "#0f172a",
-              fontWeight: block.bold ? 700 : 500,
-              fontStyle: block.italic ? "italic" : undefined,
-              textDecoration: block.underline ? "underline" : undefined,
+              fontWeight: !editing && !block.richText && block.bold ? 700 : 500,
+              fontStyle: !editing && !block.richText && block.italic ? "italic" : undefined,
+              textDecoration: !editing && !block.richText && block.underline ? "underline" : undefined,
             }}
-          >
-            {block.content}
-          </div>
+          />
         </div>
       )}
       {selected && (
@@ -336,7 +457,7 @@ function BlockView({
               // near the RIGHT edge the bar anchors right so it can't clip
               // off the page (Jo: "right half gets cut off"); on the left it
               // starts clear of the ✥ grip, which it used to cover (Jo r14)
-              block.x * scale + 240 > pageWidth ? "right-0 items-end" : "left-7 items-start"
+              block.x * scale + 330 > pageWidth ? "right-0 items-end" : "left-7 items-start"
             }`}
             style={
               // near the TOP the bar flips below the box (Jo: "can't see the
@@ -399,7 +520,7 @@ function BlockView({
                 <button
                   data-font-action="smaller"
                   title="Smaller text"
-                  onClick={() => patchStyle({ fontSize: Math.max(5, fontSize - 1) })}
+                  onClick={() => changeSize(-1)}
                   className="rounded px-1 text-[12px] font-bold text-slate-700 hover:bg-slate-200"
                 >
                   −
@@ -410,7 +531,7 @@ function BlockView({
                 <button
                   data-font-action="larger"
                   title="Larger text"
-                  onClick={() => patchStyle({ fontSize: Math.min(28, fontSize + 1) })}
+                  onClick={() => changeSize(1)}
                   className="rounded px-1 text-[12px] font-bold text-slate-700 hover:bg-slate-200"
                 >
                   ＋
@@ -418,7 +539,7 @@ function BlockView({
                 <button
                   data-font-action="bold"
                   title="Bold"
-                  onClick={() => patchStyle({ bold: !block.bold })}
+                  onClick={() => editing ? command("bold") : patchStyle({ bold: !block.bold })}
                   className={`rounded px-1 text-[12px] font-extrabold ${block.bold ? "bg-slate-300" : "hover:bg-slate-200"}`}
                 >
                   B
@@ -426,7 +547,7 @@ function BlockView({
                 <button
                   data-font-action="italic"
                   title="Italic"
-                  onClick={() => patchStyle({ italic: !block.italic })}
+                  onClick={() => editing ? command("italic") : patchStyle({ italic: !block.italic })}
                   className={`rounded px-1.5 text-[12px] italic ${block.italic ? "bg-slate-300" : "hover:bg-slate-200"}`}
                 >
                   I
@@ -434,11 +555,17 @@ function BlockView({
                 <button
                   data-font-action="underline"
                   title="Underline"
-                  onClick={() => patchStyle({ underline: !block.underline })}
+                  onClick={() => editing ? command("underline") : patchStyle({ underline: !block.underline })}
                   className={`rounded px-1 text-[12px] underline ${block.underline ? "bg-slate-300" : "hover:bg-slate-200"}`}
                 >
                   U
                 </button>
+                <button data-font-action="bullets" title="Bulleted list"
+                  onClick={() => command("insertUnorderedList")}
+                  className="rounded px-1 text-[12px] hover:bg-slate-200">• ≡</button>
+                <button data-font-action="numbers" title="Numbered list"
+                  onClick={() => command("insertOrderedList")}
+                  className="rounded px-1 text-[12px] hover:bg-slate-200">1. ≡</button>
                 <span className="mx-0.5 h-4 w-px bg-slate-300" />
                 {/* left / center / right (Jo r13) */}
                 {([
@@ -463,7 +590,7 @@ function BlockView({
             <div className="flex items-center gap-1">
             <button
               className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-semibold text-white"
-              onClick={() => copyBlockToClipboard(block)}
+              onClick={() => copyBlockToClipboard(editing ? { ...block, ...snapshot() } : block)}
               title="Copy (paste with Ctrl+V on any page)"
             >
               Copy
@@ -471,7 +598,7 @@ function BlockView({
             {block.type === "task" && !block.checked && (
               <button
                 className="rounded bg-blue-600 px-1.5 py-0.5 text-[11px] font-semibold text-white"
-                onClick={() => void carryTaskForward(block)}
+                onClick={() => void carryTaskForward(editing ? { ...block, ...snapshot() } : block)}
                 title="Copy this task to next week"
               >
                 → Next week
