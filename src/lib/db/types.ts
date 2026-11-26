@@ -67,6 +67,8 @@ export interface Block {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  /** Whole-box strikethrough (Jo r17); words can also carry it in richText. */
+  strike?: boolean;
   /** Text alignment inside the box (Jo r13); default left. */
   align?: "left" | "center" | "right";
   /** Image bytes for image blocks (stored as Blob in IndexedDB). */

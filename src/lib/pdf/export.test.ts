@@ -83,6 +83,31 @@ describe("exportPdf", () => {
     writeFileSync(join(OUT_DIR, "rich-text.pdf"), bytes);
   });
 
+  it("struck-through text prints with a line through it, formatted or plain (Jo r17)", async () => {
+    const wk = (await db.pages.toArray()).find((p) => p.dateStart === "2026-07-06")!;
+    const lineOps = async () => {
+      const bytes = await exportPdf({ scope: "page", pageId: wk.id, todayISO: "2026-07-08" });
+      const doc = await PDFDocument.load(bytes);
+      const contents = doc.getPage(0).node.lookup(PDFName.of("Contents"), PDFArray);
+      const ops = Array.from({ length: contents.size() }, (_, i) =>
+        inflateSync(contents.lookup(i, PDFRawStream).getContents()).toString("latin1")).join("\n");
+      return (ops.match(/ l\n/g) ?? []).length;
+    };
+    const run = { text: "dentist", bold: false, italic: false, underline: false, color: "#000000", size: 1 };
+    const rich = { id: "strike-rich", pageId: wk.id, type: "text" as const, x: 80, y: 700, w: 300, h: 80, z: 3,
+      content: "dentist", fontSize: 12, createdAt: 1, updatedAt: 1, richText: [{ runs: [run] }] };
+    const legacy = { id: "strike-plain", pageId: wk.id, type: "text" as const, x: 80, y: 820, w: 300, h: 80, z: 4,
+      content: "groceries", fontSize: 12, createdAt: 1, updatedAt: 1 };
+    await db.blocks.bulkAdd([rich, legacy]);
+    const before = await lineOps();
+    await db.blocks.update("strike-rich", { richText: [{ runs: [{ ...run, strike: true }] }] });
+    const afterRich = await lineOps();
+    await db.blocks.update("strike-plain", { strike: true });
+    const afterBoth = await lineOps();
+    expect(afterRich).toBe(before + 1);
+    expect(afterBoth).toBe(afterRich + 1);
+  });
+
   it("full year: 79 US-Letter pages with working internal links on every page", async () => {
     const bytes = await exportPdf({ scope: "year", todayISO: "2026-07-08" });
     mkdirSync(OUT_DIR, { recursive: true });

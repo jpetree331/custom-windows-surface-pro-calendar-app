@@ -936,11 +936,16 @@ export default function PlannerShell() {
             />
             <div
               data-side-editor-popover
-              className="fixed z-[3210] max-h-[70vh] w-[26rem] max-w-[92vw] overflow-y-auto rounded-lg border border-slate-200 bg-white p-3 shadow-xl print:hidden"
-              style={{
-                top: Math.min(buttonEditor.top, window.innerHeight - 320),
-                right: buttonEditor.right,
-              }}
+              className="fixed z-[3210] w-[26rem] max-w-[92vw] overflow-y-auto overscroll-contain rounded-lg border border-slate-200 bg-white p-3 shadow-xl print:hidden"
+              style={(() => {
+                // Jo r17: with a long button list the ＋ sits low, and a top
+                // clamped to "height − 320px" let a 70vh-tall panel run off
+                // the bottom with no way to reach it. Start no lower than 30%
+                // down, and let it fill to just above the bottom edge — it
+                // scrolls inside itself when the list is longer than that.
+                const top = Math.max(8, Math.min(buttonEditor.top, window.innerHeight * 0.3 - 12));
+                return { top, right: buttonEditor.right, maxHeight: window.innerHeight - top - 12 };
+              })()}
             >
               <div className="mb-1 flex items-center justify-between">
                 <span className="text-sm font-bold uppercase tracking-wide text-slate-500">

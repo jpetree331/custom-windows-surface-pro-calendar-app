@@ -4,6 +4,8 @@ export interface TextRun {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  /** Optional so runs saved before strikethrough existed (Jo r17) stay valid. */
+  strike?: boolean;
   color: string;
   /** Relative to the box's font size, so resizing a selection still scales. */
   size: number;
@@ -23,6 +25,11 @@ export function textColor(value: string): string {
   return rgb ? `#${rgb.slice(1, 4).map((n) => Math.min(255, Number(n)).toString(16).padStart(2, "0")).join("")}` : "#0f172a";
 }
 
+/** CSS text-decoration for a run or a whole box — both lines can apply. */
+export function textDecoration(r: { underline?: boolean; strike?: boolean }): string {
+  return [r.underline && "underline", r.strike && "line-through"].filter(Boolean).join(" ") || "none";
+}
+
 export function richTextHtml(paragraphs: TextParagraph[]): string {
   let html = "";
   let list: TextParagraph["list"];
@@ -34,7 +41,7 @@ export function richTextHtml(paragraphs: TextParagraph[]): string {
     }
     const tag = list ? "li" : "div";
     html += `<${tag}>${p.runs.map((r) =>
-      `<span style="font-weight:${r.bold ? 700 : 500};font-style:${r.italic ? "italic" : "normal"};text-decoration:${r.underline ? "underline" : "none"};color:${textColor(r.color)};font-size:${Math.max(0.25, Math.min(6, Number(r.size) || 1))}em">${escape(r.text)}</span>`
+      `<span style="font-weight:${r.bold ? 700 : 500};font-style:${r.italic ? "italic" : "normal"};text-decoration:${textDecoration(r)};color:${textColor(r.color)};font-size:${Math.max(0.25, Math.min(6, Number(r.size) || 1))}em">${escape(r.text)}</span>`
     ).join("") || "<br>"}</${tag}>`;
   }
   if (list) html += list === "bullet" ? "</ul>" : "</ol>";
@@ -66,12 +73,18 @@ export function readRichText(root: HTMLElement): TextParagraph[] {
       const style = getComputedStyle(parent);
       // Text decoration propagates visually, although it isn't inherited in CSS.
       let underlined = false;
+      let struck = false;
       for (let el: HTMLElement | null = parent; el; el = el.parentElement) {
-        underlined ||= getComputedStyle(el).textDecorationLine.includes("underline");
+        const line = getComputedStyle(el).textDecorationLine;
+        underlined ||= line.includes("underline");
+        // Stop BEFORE the box itself: a checked task strikes its whole box
+        // through with CSS, which must not be saved into every word (Jo r17).
         if (el === root) break;
+        struck ||= line.includes("line-through");
       }
       current.runs.push({ text: value, bold: Number(style.fontWeight) >= 600,
         italic: style.fontStyle === "italic", underline: underlined,
+        ...(struck ? { strike: true } : {}),
         color: textColor(style.color), size: Math.round(parseFloat(style.fontSize) / baseSize * 1000) / 1000 });
       return;
     }

@@ -20,6 +20,14 @@ describe("rich text persistence", () => {
     expect(richTextHtml(richText)).toContain("</ol><ul>");
   });
 
+  it("strikethrough renders alone, with underline, and old runs stay undecorated (Jo r17)", () => {
+    const plain = { ...run, underline: false };
+    expect(richTextHtml([{ runs: [{ ...plain, strike: true }] }])).toContain("text-decoration:line-through;");
+    expect(richTextHtml([{ runs: [{ ...run, strike: true }] }])).toContain("text-decoration:underline line-through;");
+    // runs saved before strikethrough existed carry no `strike` key at all
+    expect(richTextHtml([{ runs: [plain] }])).toContain("text-decoration:none;");
+  });
+
   it("escapes markup and rejects style injection from restored text", () => {
     const html = richTextHtml([{ runs: [{ ...run, text: '<img src=x onerror="alert(1)">', color: 'red;position:fixed', size: Infinity }] }]);
     expect(html).toContain("&lt;img");

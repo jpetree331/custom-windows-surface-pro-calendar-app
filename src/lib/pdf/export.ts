@@ -665,7 +665,7 @@ function strokeToSvgPath(stroke: Stroke): string {
 function drawRichBlock(ctx: Ctx, page: PDFPage, b: Block) {
   const baseSize = (b.fontSize ?? 8) * 1.125;
   const defaultRun: TextRun = { text: "", bold: !!b.bold, italic: !!b.italic,
-    underline: !!b.underline, color: b.color ?? "#0f172a", size: 1 };
+    underline: !!b.underline, strike: !!b.strike, color: b.color ?? "#0f172a", size: 1 };
   const fontFor = (r: TextRun) => r.bold ? r.italic ? ctx.boldItalic : ctx.bold : r.italic ? ctx.italic : ctx.font;
   type Piece = { text: string; run: TextRun; size: number; width: number };
   let top = b.y + 3;
@@ -691,8 +691,12 @@ function drawRichBlock(ctx: Ctx, page: PDFPage, b: Block) {
       const y = py(top) - height;
       for (const p of line) {
         page.drawText(p.text, { x, y, size: p.size, font: fontFor(p.run), color: hex(p.run.color) });
-        if (p.run.underline || (b.type === "task" && b.checked)) {
-          const lineY = b.type === "task" && b.checked ? y + p.size * 0.35 : y - 1.5;
+        const lines = [
+          ...(p.run.underline ? [y - 1.5] : []),
+          // strikethrough (Jo r17) and a checked task share the mid-height line
+          ...(p.run.strike || (b.type === "task" && b.checked) ? [y + p.size * 0.35] : []),
+        ];
+        for (const lineY of lines) {
           page.drawLine({ start: { x, y: lineY }, end: { x: x + p.width, y: lineY }, thickness: 0.7, color: hex(p.run.color) });
         }
         x += p.width;
@@ -762,6 +766,14 @@ async function drawBlocksAndInk(ctx: Ctx, page: PDFPage, p: Page) {
         page.drawLine({
           start: { x, y: py(yCursor) - 1.5 },
           end: { x: x + lineW, y: py(yCursor) - 1.5 },
+          thickness: 0.7,
+          color: textColor,
+        });
+      }
+      if (b.strike) {
+        page.drawLine({
+          start: { x, y: py(yCursor) + size * 0.35 },
+          end: { x: x + lineW, y: py(yCursor) + size * 0.35 },
           thickness: 0.7,
           color: textColor,
         });

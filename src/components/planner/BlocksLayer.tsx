@@ -7,7 +7,7 @@ import type { Block } from "@/lib/db/types";
 import { PAGE_W, PAGE_H } from "@/lib/planner/constants";
 import { TEXT_SIZE_PT } from "@/lib/ink/tools";
 import { addBlock, deleteBlock, makeTextBlock, updateBlock, updateBlockText, copyBlockToClipboard, carryTaskForward } from "@/lib/blocks/actions";
-import { readRichText, richTextHtml, richTextPlain } from "@/lib/blocks/rich-text";
+import { readRichText, richTextHtml, richTextPlain, textDecoration } from "@/lib/blocks/rich-text";
 import { isCornerHandle, RESIZE_HANDLES, resizeRect, resizeRectAspectLocked } from "./resize-handles";
 import { shapeAtPoint, shapeRect } from "@/lib/ink/select";
 import { usePlannerUI } from "./ui-context";
@@ -75,7 +75,7 @@ function BlockView({
     if (block.richText || !textRef.current || legacyLifted.current) return;
     textRef.current.innerHTML = richTextHtml(block.content.split("\n").map((text) => ({
       runs: [{ text, bold: !!block.bold, italic: !!block.italic,
-        underline: !!block.underline, color: block.color ?? "#0f172a", size: 1 }],
+        underline: !!block.underline, strike: !!block.strike, color: block.color ?? "#0f172a", size: 1 }],
     })));
     legacyLifted.current = true;
   }, [editing]);
@@ -122,7 +122,7 @@ function BlockView({
       if (!block.richText) {
         el.innerHTML = richTextHtml(block.content.split("\n").map((text) => ({
           runs: [{ text, bold: !!block.bold, italic: !!block.italic,
-            underline: !!block.underline, color: block.color ?? "#0f172a", size: 1 }],
+            underline: !!block.underline, strike: !!block.strike, color: block.color ?? "#0f172a", size: 1 }],
         })));
         legacyLifted.current = true;
       }
@@ -151,6 +151,7 @@ function BlockView({
       ...(patch.bold !== undefined ? { bold: patch.bold } : {}),
       ...(patch.italic !== undefined ? { italic: patch.italic } : {}),
       ...(patch.underline !== undefined ? { underline: patch.underline } : {}),
+      ...(patch.strike !== undefined ? { strike: patch.strike } : {}),
       ...(patch.color !== undefined ? { color: patch.color } : {}),
     })) }));
     void updateBlock(block, { ...source, ...patch, richText, updatedAt: Date.now() });
@@ -414,7 +415,7 @@ function BlockView({
               color: block.color ?? "#0f172a",
               fontWeight: !editing && !block.richText && block.bold ? 700 : 500,
               fontStyle: !editing && !block.richText && block.italic ? "italic" : undefined,
-              textDecoration: !editing && !block.richText && block.underline ? "underline" : undefined,
+              textDecoration: !editing && !block.richText && (block.underline || block.strike) ? textDecoration(block) : undefined,
             }}
           />
         </div>
@@ -559,6 +560,14 @@ function BlockView({
                   className={`rounded px-1 text-[12px] underline ${block.underline ? "bg-slate-300" : "hover:bg-slate-200"}`}
                 >
                   U
+                </button>
+                <button
+                  data-font-action="strike"
+                  title="Strikethrough"
+                  onClick={() => editing ? command("strikeThrough") : patchStyle({ strike: !block.strike })}
+                  className={`rounded px-1 text-[12px] line-through ${block.strike ? "bg-slate-300" : "hover:bg-slate-200"}`}
+                >
+                  S
                 </button>
                 <button data-font-action="bullets" title="Bulleted list"
                   onClick={() => command("insertUnorderedList")}
