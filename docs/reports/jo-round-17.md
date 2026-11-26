@@ -39,7 +39,7 @@ normal.
 
 ## Verification
 
-143 unit tests, including struck runs in HTML (alone, with underline, and old
+141 unit tests (2 new), including struck runs in HTML (alone, with underline, and old
 runs without the field) and the PDF drawing exactly one extra line for each
 struck box. TypeScript passes.
 
